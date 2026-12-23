@@ -70,6 +70,25 @@ RACE_FILES: dict[str, list[str]] = {
     "London": ["results-2014-2018"],
 }
 
+BAND_RE = re.compile(r"^\d{1,3}-\d{1,3}$|^\d{1,3}\+$")
+
+
+def repair_london_shift(df: pd.DataFrame) -> pd.DataFrame:
+    """London の club が空の行は 1 列左にずれた CSV になっている。
+
+    例: bib_number に年齢帯 ('50-54') が入っており、division にハーフタイム、
+    time_half にフルタイム、time_full が空になっている行を検出して復旧する。
+    復旧前はこれらの行が約 81% 除外されていた。
+    """
+    mask = (df["bib_number"].astype(str).str.strip().str.match(BAND_RE)
+            & df["time_full"].fillna("").astype(str).str.strip().eq(""))
+    shifted = int(mask.sum())
+    if shifted:
+        df.loc[mask, ["division", "time_half", "time_full", "bib_number"]] = df.loc[
+            mask, ["bib_number", "division", "time_half", "time_full"]].values
+        print(f"  repaired {shifted:,} shifted London rows")
+    return df
+
 
 def main() -> None:
     parts = []
@@ -79,6 +98,8 @@ def main() -> None:
         for stem in stems:
             f = race_dir / f"{stem}.csv"
             df = pd.read_csv(f, dtype=str, low_memory=False)
+            if race == "London":
+                df = repair_london_shift(df)
             # 年補完 (ファイル名 results-YYYY.csv から)
             m = re.search(r"results-(\d{4})", f.stem)
             if "year" not in df.columns:

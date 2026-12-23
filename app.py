@@ -57,16 +57,16 @@ def predict_with_spread(model, X_row: np.ndarray) -> tuple[float, float, float]:
 
 # ---------- サイドバー入力 ----------
 st.sidebar.header("🎚️ 入力")
-mode = st.sidebar.radio("予測モード", ["🎯 個人予測 (ハーフタイムから)", "👥 属性予測 (年齢層の分布から)"])
+mode = st.sidebar.radio("予測モード", ["🏁 ハーフ地点からゴール予測 (レース中)", "👥 事前予測 (属性のみ)"])
 gender = st.sidebar.selectbox("性別", ["Male", "Female"])
 race = st.sidebar.selectbox("大会", RACES)
 division = st.sidebar.selectbox("年齢帯", DIVISIONS, index=min(4, len(DIVISIONS) - 1))
 year = st.sidebar.selectbox("大会年", YEARS, index=len(YEARS) - 1)
 
 half_min: float | None = None
-if mode.startswith("🎯"):
-    half_min = st.sidebar.slider("🏁 自分のハーフタイム (分)", 60, 180, 105, step=1,
-                                 help="最近のハーフレースの自己ベスト、または想定タイム")
+if mode.startswith("🏁"):
+    half_min = st.sidebar.slider("🏁 ハーフ地点での実測タイム (分)", 60, 180, 105, step=1,
+                                 help="このレースでハーフ地点を通過した実測タイム。事前のハーフPBではない。")
 
 # ---------- 予測 ----------
 X_attr = np.array([[1 if gender == "Male" else 0, div_index[division], race_index[race], year - year0]], dtype=float)
@@ -74,13 +74,13 @@ X_attr = np.array([[1 if gender == "Male" else 0, div_index[division], race_inde
 if half_min is not None:
     X_personal = np.column_stack([X_attr, [half_min * 60]])
     med, lo, hi = predict_with_spread(bundle["models"]["personal"], X_personal)
-    model_name = "個人予測モデル (RandomForest, 特徴量: 性別・年齢帯・大会・年・ハーフタイム)"
+    model_name = "ハーフ地点予測モデル (RandomForest, 特徴量: 性別・年齢帯・大会・年・ハーフ地点実測タイム)"
 else:
     med, lo, hi = predict_with_spread(bundle["models"]["attribute"], X_attr)
-    model_name = "属性予測モデル (RandomForest, 特徴量: 性別・年齢帯・大会・年)"
+    model_name = "事前予測モデル (RandomForest, 特徴量: 性別・年齢帯・大会・年)"
 
 st.title("🏃 マラソン・フィニッシュタイム予測")
-st.caption("Chicago (2012-2018) / London (2014-2018) の完走者約32万人の公開結果データで学習したモデルです。")
+st.caption("Chicago (2012-2018) / London (2014-2018) の完走者約47万人の公開結果データで学習したモデルです。")
 
 c1, c2, c3 = st.columns(3)
 with c1:
@@ -97,7 +97,7 @@ if half_min is not None:
     riegel = t_half * (42.195 / 21.0975) ** 1.06
     st.info(
         f"参考 — リーゲル公式 (T₂ = T₁ × (D₂/D₁)^1.06) による予測: **{fmt_time(riegel)}** "
-        f"(ハーフ {fmt_time(t_half)} から外挿)。ML予測 {fmt_time(med)} とほぼ一致しています。"
+        f"(ハーフ地点の実測 {fmt_time(t_half)} から外挿)。ML予測 {fmt_time(med)} とほぼ一致しています。"
     )
 
 # ---------- 実際の分布と比較 ----------
@@ -121,7 +121,7 @@ else:
 
 # ---------- モデル情報 ----------
 with st.expander("🔍 モデルについて"):
-    for key, label in [("attribute", "属性予測モデル"), ("personal", "個人予測モデル")]:
+    for key, label in [("attribute", "事前予測モデル (属性のみ)"), ("personal", "ハーフ地点予測モデル")]: 
         m = bundle["metrics"][key]
         st.write(
             f"**{label}** — 学習データ {m['n_train']:,} 行 / "
@@ -136,7 +136,10 @@ with st.expander("🔍 モデルについて"):
 
 st.warning(
     "⚠️ 本アプリは公開されている完走者結果の統計モデルです。個人の実力 (練習量・レース歴など) は"
-    "考慮しておらず、予測はあくまで「同じ属性の完走者の分布」からの推定です。"
+    "考慮しておらず、予測はあくまで「同じ属性の完走者の分布」からの推定です。\n\n"
+    "- ハーフ地点予測モードは、学習データのハーフタイムが**同レースの中間計測**であるため、"
+    "事前のハーフPBから外挿する用途には向きません。レース中のゴール予測として使ってください。\n"
+    "- 事前予測モードの精度は低く (MAE 約44分)、これは同年代・同性別内のばらつきが本質的に大きいためです。\n"
     "医学的・練習上の助言ではありません。"
 )
 
