@@ -33,7 +33,11 @@
   - 属性予測モード: MAE ≈ 43.6 分（ベースライン 45.8 分）、R² ≈ 0.09
     （同一年齢帯・性別内のばらつきが本質的に大きいため。これはモデルの限界 rather than バグ
     であり、アプリ上也分に開示している）
-- 学習済みモデルは `model/bundle.joblib` として同梱（再生成も可）
+- 学習済みモデルの決定木構造は `scripts/export_model.py` で
+  `model/forests.npz` + `model/metadata.json` （バージョン非依存の数値配列形式）に変換して同梱。
+  **推論は sklearn ではなく自前 numpy コード**（app.py の `forest_predict`）で実行するため、
+  実行環境の sklearn / numpy バージョンに依存しない。
+  （pickle 形式の `bundle.joblib` はバージョン間互換性が保証されないため .gitignore 済み）
 
 ## 使い方
 
@@ -46,6 +50,7 @@ pip install -r requirements.txt
 python scripts/download_data.py
 python scripts/prepare_data.py
 python train.py
+python scripts/export_model.py  # npz 形式に変換
 
 # アプリ起動
 streamlit run app.py
@@ -64,9 +69,11 @@ app.py                     # Streamlit アプリ（モデル読み込み → 推
 train.py                   # モデルの学習・評価スクリプト
 scripts/download_data.py   # 公開データセットの取得
 scripts/prepare_data.py    # 前処理・匿名化
+scripts/export_model.py    # 学習済みモデルを .npz に書き出し
 data/marathon_anon.csv     # 匿名化済み学習データ
 data/marathon_aggregate.csv # 集計データ（UI の実分布表示用）
-model/bundle.joblib        # 学習済みモデル一式
+model/forests.npz          # 学習済みモデル（決定木構造・数値配列形式）
+model/metadata.json        # 特徴量名・集計データ・評価指標
 requirements.txt
 ```
 

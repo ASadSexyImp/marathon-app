@@ -13,3 +13,6 @@ logs/
 
 # Streamlit 認証情報
 .streamlit/secrets.toml
+
+# 学習済みモデルの pickle（バージョン依存のため .npz 形式を代わりに公開）
+model/bundle.joblib
