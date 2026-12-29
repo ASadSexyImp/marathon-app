@@ -16,3 +16,5 @@ logs/
 
 # 学習済みモデルの pickle（バージョン依存のため .npz 形式を代わりに公開）
 model/bundle.joblib
+
+# models/ フォルダ（学習済みモデル）はリポジトリに含める

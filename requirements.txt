@@ -1,3 +1,5 @@
-streamlit>=1.32
-numpy>=1.24
-pandas>=2.0
+# アプリの実行 (推論) に必要最小的なライブラリのみ.
+# 学習・再学習を行う models/model.py では scikit-learn が必要 (ローカル/Colab で実行).
+streamlit>=1.32,<2
+numpy>=1.24,<3
+pandas>=2.0,<3

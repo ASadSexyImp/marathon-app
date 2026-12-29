@@ -1,19 +1,13 @@
-"""马拉松・フィニッシュタイム予測アプリ — Streamlit フロントエンド.
+"""マラソン・フィニッシュタイム予測アプリ.
 
-モデル: model/forests.npz + model/metadata.json
-  scripts/export_model.py が scripts/../train.py で学習した
-  RandomForest の決定木構造を数値配列形式 (.npz) に書き出したもの。
+models/model.py で学習・評価したモデルの決定木構造を models/forests.npz に
+書き出して読み込み、純粋な numpy のコードで木をたどって予測を実行する。
 
-推論: sklearn ではなく**自前の numpy コード**で決定木を_walkして実行する。
-  pickle 形式のモデルファイルは sklearn / numpy のバージョン間に
-  互換性保証がなく、学習環境とデプロイ先 (Streamlit Cloud) の
-  Python / sklearn が異なると読み込みに失敗する。
-  決定木構造を安定した数値配列 (NPZ) で持ち出すことで、
-  推論処理を自分のコードとしてどこでも動作させる。
+pickle ファイルのまま使用しないのは、sklearn / numpy のバージョン間に
+互換性保証がなく、学習環境とデプロイ先 (Streamlit Cloud) のバージョンが
+異なると読み込みに失敗しやすいため。
 
-データ: AndrewMillerOnline/marathon-results (MIT License)
-
-実行: streamlit run app.py
+データ: Andrew Miller, marathon-results (MIT License)
 """
 from __future__ import annotations
 
@@ -24,10 +18,77 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-MODEL_DIR = Path(__file__).resolve().parent / "model"
+MODEL_DIR = Path(__file__).resolve().parent / "models"
 
+st.set_page_config(page_title="マラソン・タイム予測", page_icon="🏃", layout="centered")
 
-st.set_page_config(page_title="マラソン・タイム予測", page_icon="🏃", layout="wide")
+CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700;900&family=Barlow+Condensed:wght@500;600;700&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'Zen Kaku Gothic New', sans-serif;
+}
+
+.hero {
+    padding-bottom: 0.9rem;
+    margin-bottom: 1.3rem;
+    border-bottom: 3px solid #e8590c;
+}
+.hero-title {
+    font-size: 2rem;
+    font-weight: 900;
+    letter-spacing: -0.02em;
+    color: #1c2733;
+}
+.hero-sub {
+    font-size: 0.9rem;
+    color: #5f6b76;
+    line-height: 1.7;
+    margin-top: 0.3rem;
+}
+
+.result-card {
+    background: #1c2733;
+    border-radius: 16px;
+    padding: 1.5rem 1.7rem 1.3rem;
+    margin-bottom: 0.5rem;
+}
+.result-label {
+    font-size: 0.78rem;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    color: #93a5b5;
+}
+.result-time {
+    font-family: 'Barlow Condensed', sans-serif;
+    font-size: 4.2rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: #ffffff;
+}
+.result-meta {
+    font-size: 0.85rem;
+    color: #c3ced8;
+    border-top: 1px solid #33414f;
+    padding-top: 0.7rem;
+    margin-top: 0.3rem;
+}
+.result-meta b {
+    color: #ffa26e;
+    font-weight: 700;
+}
+
+.section-title {
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: #1c2733;
+    margin: 1.6rem 0 0.6rem;
+}
+</style>
+"""
+
+st.markdown(CSS, unsafe_allow_html=True)
 
 
 @st.cache_resource
@@ -50,6 +111,7 @@ year0 = YEARS[0]
 
 
 def fmt_time(seconds: float) -> str:
+    """秒を 3:45:20 のような表記に変換する."""
     s = int(round(seconds))
     h, rem = divmod(s, 3600)
     m, sec = divmod(rem, 60)
@@ -57,13 +119,14 @@ def fmt_time(seconds: float) -> str:
 
 
 def fmt_pace(seconds: float, distance_km: float = 42.195) -> str:
+    """1km あたりの平均ペースに変換する."""
     per_km = seconds / distance_km
     m, s = divmod(int(round(per_km)), 60)
     return f"{m}:{s:02d} /km"
 
 
-def forest_predict(prefix: str, x: np.ndarray) -> np.ndarray:
-    """書き出した決定木を1本ずつ_walkし、木ごとの予測値を返す (純 numpy)."""
+def predict(prefix: str, x: np.ndarray) -> tuple[float, float, float]:
+    """決定木を 1 本ずつ純 numpy でたどった予測値から、中央値と 10-90% の帯を返す."""
     feature = arrays[f"{prefix}__feature"]
     threshold = arrays[f"{prefix}__threshold"]
     left = arrays[f"{prefix}__left"]
@@ -75,117 +138,130 @@ def forest_predict(prefix: str, x: np.ndarray) -> np.ndarray:
     for i in range(len(tree_start)):
         base = tree_start[i]
         node = 0
-        while left[base + node] >= 0:  # 葉ノードまで分岐
+        while left[base + node] >= 0:  # 葉ノードまで分岐する
             if x[feature[base + node]] <= threshold[base + node]:
                 node = left[base + node]
             else:
                 node = right[base + node]
         per_tree[i] = value[base + node]
-    return per_tree
+    return (float(np.median(per_tree)),
+            float(np.percentile(per_tree, 10)),
+            float(np.percentile(per_tree, 90)))
 
 
-def predict_with_spread(prefix: str, x: np.ndarray) -> tuple[float, float, float]:
-    """各決定木で予測し、中央値と 10-90% 帯を返す."""
-    per_tree = forest_predict(prefix, x)
-    return float(np.median(per_tree)), float(np.percentile(per_tree, 10)), float(np.percentile(per_tree, 90))
-
-
-# ---------- サイドバー入力 ----------
-st.sidebar.header("🎚️ 入力")
-mode = st.sidebar.radio("予測モード", ["🏁 ハーフ地点からゴール予測 (レース中)", "👥 事前予測 (属性のみ)"])
+# ---------- サイドバー: 入力 ----------
+st.sidebar.header("入力")
+mode = st.sidebar.radio(
+    "予測のしかた",
+    ["レース前に予測 (属性のみ)", "レース中に予測 (ハーフの実測タイムを使う)"],
+)
 gender = st.sidebar.selectbox("性別", ["Male", "Female"])
-race = st.sidebar.selectbox("大会", RACES)
 division = st.sidebar.selectbox("年齢帯", DIVISIONS, index=min(4, len(DIVISIONS) - 1))
+race = st.sidebar.selectbox("大会", RACES)
 year = st.sidebar.selectbox("大会年", YEARS, index=len(YEARS) - 1)
 
-half_min: float | None = None
-if mode.startswith("🏁"):
-    half_min = st.sidebar.slider("🏁 ハーフ地点での実測タイム (分)", 60, 180, 105, step=1,
-                                 help="このレースでハーフ地点を通過した実測タイム。事前のハーフPBではない。")
-
-# ---------- 予測 ----------
-X_attr = np.array([[1 if gender == "Male" else 0, div_index[division], race_index[race], year - year0]], dtype=float)
-
-if half_min is not None:
-    X_personal = np.column_stack([X_attr, [half_min * 60]])
-    med, lo, hi = predict_with_spread("personal", X_personal[0])
-    model_name = "ハーフ地点予測モデル (RandomForest, 特徴量: 性別・年齢帯・大会・年・ハーフ地点実測タイム)"
-else:
-    med, lo, hi = predict_with_spread("attribute", X_attr[0])
-    model_name = "事前予測モデル (RandomForest, 特徴量: 性別・年齢帯・大会・年)"
-
-st.title("🏃 マラソン・フィニッシュタイム予測")
-st.caption("Chicago (2012-2018) / London (2014-2018) の完走者約47万人の公開結果データで学習したモデルです。")
-
-c1, c2, c3 = st.columns(3)
-with c1:
-    st.metric("予測完走タイム (中央値)", fmt_time(med),
-              help=f"モデル木ごとの 10-90% 帯: {fmt_time(lo)} 〜 {fmt_time(hi)}")
-with c2:
-    st.metric("平均ペース", fmt_pace(med))
-with c3:
-    st.metric("予測の幅 (10-90%)", f"{fmt_time(lo)} 〜 {fmt_time(hi)}")
-
-# リーゲル公式との比較（個人予測モードのみ）
-if half_min is not None:
-    t_half = half_min * 60
-    riegel = t_half * (42.195 / 21.0975) ** 1.06
-    st.info(
-        f"参考 — リーゲル公式 (T₂ = T₁ × (D₂/D₁)^1.06) による予測: **{fmt_time(riegel)}** "
-        f"(ハーフ地点の実測 {fmt_time(t_half)} から外挿)。ML予測 {fmt_time(med)} とほぼ一致しています。"
+half_min = None
+if mode.startswith("レース中"):
+    half_min = st.sidebar.slider(
+        "ハーフ地点の実測タイム (分)", 60, 180, 105, step=1,
+        help="同レースのハーフ地点を通過した実測タイム。事前のハーフ PB ではありません。",
     )
 
-# ---------- 実際の分布と比較 ----------
-st.subheader("📊 同じ属性の実データ分布")
+# ---------- 予測 ----------
+x = [1.0 if gender == "Male" else 0.0, float(div_index[division]),
+     float(race_index[race]), float(year - year0)]
+if half_min is not None:
+    med, lo, hi = predict("personal", np.array(x + [half_min * 60]))
+else:
+    med, lo, hi = predict("attribute", np.array(x))
+
+# ---------- メイン画面 ----------
+st.markdown(
+    '<div class="hero">'
+    '<div class="hero-title">マラソン・タイム予測</div>'
+    '<div class="hero-sub">'
+    "同じ条件で走った人の結果から「およそどんなタイムでゴールするか」を予測します。"
+    "Chicago と London マラソンの完走者 約47万人分のデータで学習済みです。"
+    "</div></div>",
+    unsafe_allow_html=True,
+)
+
+st.markdown(
+    '<div class="result-card">'
+    '<div class="result-label">予測フィニッシュタイム (中央値)</div>'
+    f'<div class="result-time">{fmt_time(med)}</div>'
+    '<div class="result-meta">'
+    f"平均ペース <b>{fmt_pace(med)}</b>　｜　予測のばらつき <b>{fmt_time(lo)} – {fmt_time(hi)}</b>"
+    "</div></div>",
+    unsafe_allow_html=True,
+)
+st.caption(
+    "※ 予測は「同じ性別・年齢帯・大会の完走者の分布」からの推定で、"
+    "個人の実力 (練習量やレース歴) は考慮していません。"
+)
+
+# ---------- 同じ条件の実データと比べる ----------
+st.markdown('<div class="section-title">同じ条件の実データ</div>', unsafe_allow_html=True)
 seg = agg[(agg["race"] == race) & (agg["gender"] == gender) & (agg["division"] == division)]
-if len(seg) == 0:
-    # 年齢帯が一致しない場合は年齢の近い帯にフォールバック
+if len(seg) == 0:  # 年齢帯が一致しない場合は、年齢の近い帯で代用する
     seg = agg[(agg["race"] == race) & (agg["gender"] == gender)]
-if len(seg):
-    show = seg[["year", "n", "median", "p10", "p25", "p75", "p90"]].copy()
-    for col in ["median", "p10", "p25", "p75", "p90"]:
-        show[col + "_表示"] = show[col].map(fmt_time)
-    show = show.rename(columns={"year": "年", "n": "完走者数",
-                                "median_表示": "中央値", "p10_表示": "p10", "p25_表示": "p25",
-                                "p75_表示": "p75", "p90_表示": "p90"})
-    show = show.drop(columns=["median", "p10", "p25", "p75", "p90"])
-    st.dataframe(show, width="stretch", hide_index=True)
-    st.caption("※ 実データは大会公式結果の集計。モデル予測はこの分布の中ほどに収まるよう学習しています。")
+if len(seg) > 0:
+    rows = [
+        {
+            "年": int(r["year"]),
+            "完走者数": int(r["n"]),
+            "タイムの中央値": fmt_time(r["median"]),
+            "人の半々が収まる範囲": f'{fmt_time(r["p25"])} – {fmt_time(r["p75"])}',
+        }
+        for _, r in seg.iterrows()
+    ]
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.caption("※ 実データは大会公式結果の集計です。モデルの予測は、この分布の中心付近に収まるよう学習しています。")
 else:
     st.write("この条件のデータが見つかりませんでした。")
 
-# ---------- モデル情報 ----------
-with st.expander("🔍 モデルについて"):
-    for key, label in [("attribute", "事前予測モデル (属性のみ)"), ("personal", "ハーフ地点予測モデル")]:
-        m = meta["metrics"][key]
-        st.write(
-            f"**{label}** — 学習データ {m['n_train']:,} 行 / "
-            f"交差検証 MAE: {m['cv_mae_min']:.1f} 分 (ベースライン: {m['baseline_mae_min']:.1f} 分) / "
-            f"R²: {m['cv_r2']:.2f} / params: {m['best_params']}"
-        )
-    imp = meta["feature_importances"]["personal"] if half_min is not None else meta["feature_importances"]["attribute"]
-    imp_df = pd.DataFrame({"特徴量": list(imp.keys()), "重要度": list(imp.values())})
-    imp_df["特徴量"] = imp_df["特徴量"].map({
-        "gender": "性別", "division": "年齢帯", "race": "大会", "year": "年", "half_time": "ハーフタイム"})
-    st.bar_chart(imp_df.set_index("特徴量"))
-
-st.warning(
-    "⚠️ 本アプリは公開されている完走者結果の統計モデルです。個人の実力 (練習量・レース歴など) は"
-    "考慮しておらず、予測はあくまで「同じ属性の完走者の分布」からの推定です。\n\n"
-    "- ハーフ地点予測モードは、学習データのハーフタイムが**同レースの中間計測**であるため、"
-    "事前のハーフPBから外挿する用途には向きません。レース中のゴール予測として使ってください。\n"
-    "- 事前予測モードの精度は低く (MAE 約44分)、これは同年代・同性別内のばらつきが本質的に大きいためです。\n"
-    "医学的・練習上の助言ではありません。"
-)
-
-with st.expander("📚 データ出典・ライセンス"):
+# ---------- モデルについて ----------
+with st.expander("この予測はどのように作られている？ (モデルと評価)"):
     st.markdown(
-        "- **データ**: Andrew Miller, *marathon-results* (MIT License) — "
+        "scikit-learn の RandomForestRegressor を使っています。"
+        "たくさんの決定木を作り、それぞれに予測をさせて、その中央値を返す方式です。"
+    )
+    st.markdown(
+        "- **属性のみ**: 「性別・年齢帯・大会・年」から予測します。"
+        "ハーフの実測タイムがわからない場合の予測には、こちらを使っています。\n"
+        "- **ハーフの実測タイムを使う**: 実測タイムも特徴量に加えて学習させています。"
+        "誤差は小さくなります。"
+    )
+    st.markdown(
+        "**どう評価したか**\n\n"
+        "5-fold の交差検証を使いました。データを5つに分け、4つで学習して残りの1つで試す、"
+        "というのを5回行い、その時の誤差 (MAE: 平均して何分ずれるか) を平均しています。"
+    )
+    m1 = meta["metrics"]["personal"]
+    m2 = meta["metrics"]["attribute"]
+    st.table(pd.DataFrame({
+        "やりかた": ["ハーフの実測タイム + 属性", "属性のみ"],
+        "誤差 (MAE)": [f"約 {m1['cv_mae_min']:.0f} 分", f"約 {m2['cv_mae_min']:.0f} 分"],
+    }))
+    st.caption(
+        "同じ性別・年齢帯の人でも速さは人それぞれなので、実測タイムを使わないと"
+        "誤差が大きなままになるのが理由です。"
+    )
+
+    imp = meta["feature_importances"]["personal"] if half_min is not None \
+        else meta["feature_importances"]["attribute"]
+    ja = {"gender": "性別", "division": "年齢帯", "race": "大会",
+          "year": "大会年", "half_time": "ハーフの実測タイム"}
+    imp_df = pd.DataFrame({"特徴": [ja[k] for k in imp], "重要度": [imp[k] for k in imp]})
+    st.bar_chart(imp_df.set_index("特徴"))
+
+# ---------- データとライセンス ----------
+with st.expander("データとライセンス"):
+    st.markdown(
+        "- データ: Andrew Miller, *marathon-results* (MIT License) — "
         "https://github.com/AndrewMillerOnline/marathon-results\n"
         "  Chicago Marathon 2012-2018 / London Marathon 2014-2018 の公式結果を収集したもの。\n"
-        "- **匿名化**: 氏名・連絡先・所属・bib 番号などの個人を特定する列は前処理 (scripts/prepare_data.py) で除去し、"
-        "匿名化した集計データのみを保持しています。\n"
-        "- **モデル**: scikit-learn RandomForestRegressor を自己的コード (train.py) で学習・交差検証評価。\n"
-        "  推論は sklearn に依存しない**自前 numpy 実装** (scripts/export_model.py で書き出した"
-        "決定木構造を forests.npz から読み込み) で実行しています。"
+        "- 前処理 (scripts/prepare_data.py) で、氏名・連絡先・所属・bib 番号など、"
+        "個人を特定できる列は除去しています。\n"
+        "- このアプリは医学的・練習上の助言ではありません。"
     )
