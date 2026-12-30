@@ -112,7 +112,7 @@ CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700;900&family=Barlow+Condensed:wght@500;600;700&display=swap');
 
 html, body, [class*="css"] {
-    font-family: 'Zen Kaku Gothic New', sans-serif;
+    font-family: 'Zen Kaku Gothic New', 'Hiragino Sans', 'Noto Sans JP', sans-serif;
 }
 
 /* ---------- 疾走感: 共通アニメーション ---------- */
@@ -205,11 +205,12 @@ html, body, [class*="css"] {
     color: #93a5b5;
 }
 .result-time {
-    font-family: 'Barlow Condensed', sans-serif;
-    font-size: 4.6rem;
+    font-family: 'Barlow Condensed', 'DIN Alternate', 'Arial Narrow', sans-serif;
+    font-size: clamp(2.8rem, 10vw, 4.6rem);
     font-weight: 700;
     line-height: 1.1;
     color: #ffffff;
+    font-variant-numeric: tabular-nums;
 }
 .result-time .digit { display: inline-block; }
 .result-time .colon {
@@ -279,7 +280,7 @@ html, body, [class*="css"] {
 .section-title {
     font-size: 1.12rem;
     font-weight: 700;
-    color: #e6edf3;
+    color: #16202b;
     margin: 1.5rem 0 0.6rem;
 }
 .section-title .bar {
